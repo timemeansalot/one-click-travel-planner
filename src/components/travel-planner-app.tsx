@@ -4,23 +4,54 @@ import {
   BookOpenText,
   CalendarDays,
   CheckCircle2,
+  Check,
   Clock3,
   Compass,
+  Copy,
+  Edit3,
   Loader2,
   Map,
   MapPinned,
+  Plus,
   Route,
+  Save,
   Send,
   Sparkles,
+  Trash2,
   Users,
   WalletCards,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { generateMockItinerary, type TravelItinerary } from "@/lib/travel-planner";
+import {
+  addTimelineItem,
+  createSavedItinerary,
+  deleteTimelineItem,
+  exportItineraryMarkdown,
+  HISTORY_STORAGE_KEY,
+  removeSavedItinerary,
+  type SavedItinerary,
+  updateTimelineItem,
+  upsertSavedItinerary,
+} from "@/lib/itinerary-workspace";
+import { generateMockItinerary, type TimelineItem, type TravelItinerary } from "@/lib/travel-planner";
 
 type ViewMode = "timeline" | "route" | "guide";
 
 const exampleRequest = "下周末去成都双流一日游，预算2000，两个人";
+
+function readInitialHistory(): SavedItinerary[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+
+  try {
+    const stored = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+    return stored ? JSON.parse(stored) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function TravelPlannerApp() {
   const [request, setRequest] = useState(exampleRequest);
@@ -29,6 +60,9 @@ export function TravelPlannerApp() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationSource, setGenerationSource] = useState<"mock" | "ai">("mock");
   const [generationNotice, setGenerationNotice] = useState("当前为演示数据。配置 Qwen3/vLLM 后会优先使用真实模型生成。");
+  const [history, setHistory] = useState<SavedItinerary[]>(readInitialHistory);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [timelineDraft, setTimelineDraft] = useState<TimelineItem | null>(null);
 
   const usedBudget = useMemo(
     () => itinerary.budgetBreakdown.reduce((sum, item) => sum + item.amountCny, 0),
@@ -65,6 +99,94 @@ export function TravelPlannerApp() {
     } finally {
       setIsGenerating(false);
     }
+  }
+
+  function persistHistory(nextHistory: SavedItinerary[]) {
+    setHistory(nextHistory);
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(nextHistory));
+  }
+
+  function handleSaveCurrent() {
+    const saved = createSavedItinerary(itinerary, generationSource);
+    persistHistory(upsertSavedItinerary(history, saved));
+    setGenerationNotice("当前攻略已保存到本地历史。");
+  }
+
+  async function handleCopyMarkdown() {
+    const markdown = exportItineraryMarkdown(itinerary);
+
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setGenerationNotice("已复制 Markdown 攻略。");
+    } catch {
+      setGenerationNotice("复制失败：当前浏览器未开放剪贴板权限。");
+    }
+  }
+
+  function handleRestore(saved: SavedItinerary) {
+    setItinerary(saved.itinerary);
+    setGenerationSource(saved.source);
+    setGenerationNotice(`已恢复历史攻略：${saved.title}`);
+    setViewMode("timeline");
+    setEditingIndex(null);
+    setTimelineDraft(null);
+  }
+
+  function handleDeleteSaved(id: string) {
+    persistHistory(removeSavedItinerary(history, id));
+  }
+
+  function startEditing(index: number) {
+    setEditingIndex(index);
+    setTimelineDraft(itinerary.timeline[index]);
+  }
+
+  function cancelEditing() {
+    setEditingIndex(null);
+    setTimelineDraft(null);
+  }
+
+  function saveTimelineDraft() {
+    if (editingIndex === null || !timelineDraft) {
+      return;
+    }
+
+    setItinerary(updateTimelineItem(itinerary, editingIndex, timelineDraft));
+    setGenerationNotice("时间线节点已更新，预算已重新汇总。");
+    cancelEditing();
+  }
+
+  function addBlankTimelineItem() {
+    const item: TimelineItem = {
+      time: "待定",
+      title: "新增行程节点",
+      location: itinerary.summary.destination,
+      transport: "待定",
+      budgetCny: 0,
+      action: "补充这一站的行动建议。",
+      checkInTip: "补充这一站的打卡提示。",
+    };
+    const next = addTimelineItem(itinerary, item);
+    setItinerary(next);
+    setViewMode("timeline");
+    setEditingIndex(next.timeline.length - 1);
+    setTimelineDraft(item);
+    setGenerationNotice("已新增时间线节点。");
+  }
+
+  function removeTimelineItem(index: number) {
+    setItinerary(deleteTimelineItem(itinerary, index));
+    setEditingIndex(null);
+    setTimelineDraft(null);
+    setGenerationNotice("时间线节点已删除，预算已重新汇总。");
+  }
+
+  function updateDraft<K extends keyof TimelineItem>(key: K, value: TimelineItem[K]) {
+    if (!timelineDraft) {
+      return;
+    }
+
+    setTimelineDraft({ ...timelineDraft, [key]: value });
   }
 
   return (
@@ -156,6 +278,71 @@ export function TravelPlannerApp() {
                 ))}
               </div>
             </div>
+
+            <div className="border border-stone-300 bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="font-medium text-stone-900">操作</div>
+                <span className="text-xs text-stone-500">本机保存</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveCurrent}
+                  className="flex h-10 items-center justify-center gap-2 border border-stone-300 bg-[#fffdf8] px-3 text-sm font-medium transition hover:bg-stone-100"
+                >
+                  <Save className="size-4" />
+                  保存
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyMarkdown}
+                  className="flex h-10 items-center justify-center gap-2 border border-stone-300 bg-[#fffdf8] px-3 text-sm font-medium transition hover:bg-stone-100"
+                >
+                  <Copy className="size-4" />
+                  复制
+                </button>
+              </div>
+            </div>
+
+            <div className="border border-stone-300 bg-white p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="font-medium text-stone-900">历史攻略</div>
+                <span className="font-mono text-xs text-stone-500">{history.length}</span>
+              </div>
+              {history.length === 0 ? (
+                <p className="text-sm leading-6 text-stone-500">还没有保存的攻略。</p>
+              ) : (
+                <div className="space-y-2">
+                  {history.map((saved) => (
+                    <div key={saved.id} className="border border-stone-200 bg-[#fffdf8] p-3">
+                      <div className="mb-2 flex items-start justify-between gap-2">
+                        <div>
+                          <div className="line-clamp-2 text-sm font-medium text-stone-950">{saved.title}</div>
+                          <div className="mt-1 text-xs text-stone-500">
+                            {saved.destination} · {saved.source === "ai" ? "Qwen3" : "Mock"}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSaved(saved.id)}
+                          className="shrink-0 p-1 text-stone-500 transition hover:bg-stone-200 hover:text-stone-950"
+                          aria-label={`删除 ${saved.title}`}
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRestore(saved)}
+                        className="h-8 w-full border border-stone-300 bg-white text-sm font-medium transition hover:bg-stone-100"
+                      >
+                        恢复
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </aside>
 
           <section className="space-y-4">
@@ -167,14 +354,35 @@ export function TravelPlannerApp() {
                 </p>
                 <h2 className="text-2xl font-semibold text-stone-950">{itinerary.summary.title}</h2>
               </div>
-              <div className="grid grid-cols-3 border border-stone-300 bg-white text-sm">
-                <ViewButton active={viewMode === "timeline"} icon={<Clock3 className="size-4" />} label="时间线" onClick={() => setViewMode("timeline")} />
-                <ViewButton active={viewMode === "route"} icon={<Route className="size-4" />} label="路线" onClick={() => setViewMode("route")} />
-                <ViewButton active={viewMode === "guide"} icon={<BookOpenText className="size-4" />} label="图文" onClick={() => setViewMode("guide")} />
+              <div className="flex flex-col gap-2 sm:items-end">
+                <div className="grid grid-cols-3 border border-stone-300 bg-white text-sm">
+                  <ViewButton active={viewMode === "timeline"} icon={<Clock3 className="size-4" />} label="时间线" onClick={() => setViewMode("timeline")} />
+                  <ViewButton active={viewMode === "route"} icon={<Route className="size-4" />} label="路线" onClick={() => setViewMode("route")} />
+                  <ViewButton active={viewMode === "guide"} icon={<BookOpenText className="size-4" />} label="图文" onClick={() => setViewMode("guide")} />
+                </div>
+                <button
+                  type="button"
+                  onClick={addBlankTimelineItem}
+                  className="flex h-9 items-center justify-center gap-2 border border-stone-300 bg-white px-3 text-sm font-medium transition hover:bg-stone-100"
+                >
+                  <Plus className="size-4" />
+                  新增节点
+                </button>
               </div>
             </div>
 
-            {viewMode === "timeline" && <TimelineView itinerary={itinerary} />}
+            {viewMode === "timeline" && (
+              <TimelineView
+                itinerary={itinerary}
+                editingIndex={editingIndex}
+                draft={timelineDraft}
+                onStartEdit={startEditing}
+                onCancelEdit={cancelEditing}
+                onSaveEdit={saveTimelineDraft}
+                onDelete={removeTimelineItem}
+                onDraftChange={updateDraft}
+              />
+            )}
             {viewMode === "route" && <RouteView itinerary={itinerary} />}
             {viewMode === "guide" && <GuideView itinerary={itinerary} />}
           </section>
@@ -218,7 +426,25 @@ function ViewButton({ active, icon, label, onClick }: { active: boolean; icon: R
   );
 }
 
-function TimelineView({ itinerary }: { itinerary: TravelItinerary }) {
+function TimelineView({
+  itinerary,
+  editingIndex,
+  draft,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onDelete,
+  onDraftChange,
+}: {
+  itinerary: TravelItinerary;
+  editingIndex: number | null;
+  draft: TimelineItem | null;
+  onStartEdit: (index: number) => void;
+  onCancelEdit: () => void;
+  onSaveEdit: () => void;
+  onDelete: (index: number) => void;
+  onDraftChange: <K extends keyof TimelineItem>(key: K, value: TimelineItem[K]) => void;
+}) {
   return (
     <div className="space-y-3">
       {itinerary.timeline.map((item, index) => (
@@ -228,21 +454,130 @@ function TimelineView({ itinerary }: { itinerary: TravelItinerary }) {
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="flex size-7 items-center justify-center bg-stone-950 text-sm font-semibold text-white">{index + 1}</span>
               <h3 className="text-lg font-semibold">{item.title}</h3>
+              <div className="ml-auto flex gap-1">
+                {editingIndex === index ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onSaveEdit}
+                      className="flex size-8 items-center justify-center border border-stone-300 bg-emerald-800 text-white transition hover:bg-emerald-700"
+                      aria-label="保存节点"
+                    >
+                      <Check className="size-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onCancelEdit}
+                      className="flex size-8 items-center justify-center border border-stone-300 bg-white text-stone-700 transition hover:bg-stone-100"
+                      aria-label="取消编辑"
+                    >
+                      <X className="size-4" />
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onStartEdit(index)}
+                    className="flex size-8 items-center justify-center border border-stone-300 bg-white text-stone-700 transition hover:bg-stone-100"
+                    aria-label={`编辑 ${item.title}`}
+                  >
+                    <Edit3 className="size-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onDelete(index)}
+                  className="flex size-8 items-center justify-center border border-stone-300 bg-white text-stone-700 transition hover:bg-stone-100"
+                  aria-label={`删除 ${item.title}`}
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </div>
             </div>
-            <div className="mb-3 grid gap-2 text-sm text-stone-700 sm:grid-cols-3">
-              <span className="flex items-center gap-1.5"><MapPinned className="size-4 text-emerald-700" />{item.location}</span>
-              <span className="flex items-center gap-1.5"><Route className="size-4 text-sky-700" />{item.transport}</span>
-              <span className="flex items-center gap-1.5"><WalletCards className="size-4 text-amber-700" />¥{item.budgetCny}</span>
-            </div>
-            <p className="leading-7 text-stone-800">{item.action}</p>
-            <p className="mt-2 flex gap-2 text-sm text-stone-600">
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-700" />
-              {item.checkInTip}
-            </p>
+            {editingIndex === index && draft ? (
+              <TimelineEditor draft={draft} onDraftChange={onDraftChange} />
+            ) : (
+              <>
+                <div className="mb-3 grid gap-2 text-sm text-stone-700 sm:grid-cols-3">
+                  <span className="flex items-center gap-1.5"><MapPinned className="size-4 text-emerald-700" />{item.location}</span>
+                  <span className="flex items-center gap-1.5"><Route className="size-4 text-sky-700" />{item.transport}</span>
+                  <span className="flex items-center gap-1.5"><WalletCards className="size-4 text-amber-700" />¥{item.budgetCny}</span>
+                </div>
+                <p className="leading-7 text-stone-800">{item.action}</p>
+                <p className="mt-2 flex gap-2 text-sm text-stone-600">
+                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-700" />
+                  {item.checkInTip}
+                </p>
+              </>
+            )}
           </div>
         </article>
       ))}
     </div>
+  );
+}
+
+function TimelineEditor({
+  draft,
+  onDraftChange,
+}: {
+  draft: TimelineItem;
+  onDraftChange: <K extends keyof TimelineItem>(key: K, value: TimelineItem[K]) => void;
+}) {
+  return (
+    <div className="grid gap-3">
+      <div className="grid gap-2 sm:grid-cols-[120px_1fr_1fr_120px]">
+        <LabeledInput label="时间" value={draft.time} onChange={(value) => onDraftChange("time", value)} />
+        <LabeledInput label="标题" value={draft.title} onChange={(value) => onDraftChange("title", value)} />
+        <LabeledInput label="地点" value={draft.location} onChange={(value) => onDraftChange("location", value)} />
+        <LabeledInput
+          label="预算"
+          value={String(draft.budgetCny)}
+          inputMode="numeric"
+          onChange={(value) => onDraftChange("budgetCny", Number(value) || 0)}
+        />
+      </div>
+      <LabeledInput label="交通" value={draft.transport} onChange={(value) => onDraftChange("transport", value)} />
+      <LabeledTextarea label="行动建议" value={draft.action} onChange={(value) => onDraftChange("action", value)} />
+      <LabeledTextarea label="打卡提示" value={draft.checkInTip} onChange={(value) => onDraftChange("checkInTip", value)} />
+    </div>
+  );
+}
+
+function LabeledInput({
+  label,
+  value,
+  inputMode,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block text-xs font-medium text-stone-500">
+      {label}
+      <input
+        value={value}
+        inputMode={inputMode}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-1 h-10 w-full border border-stone-300 bg-[#fffdf8] px-2 text-sm text-stone-950 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+      />
+    </label>
+  );
+}
+
+function LabeledTextarea({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <label className="block text-xs font-medium text-stone-500">
+      {label}
+      <textarea
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-1 min-h-20 w-full resize-none border border-stone-300 bg-[#fffdf8] p-2 text-sm leading-6 text-stone-950 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+      />
+    </label>
   );
 }
 
