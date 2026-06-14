@@ -27,19 +27,44 @@ export function TravelPlannerApp() {
   const [itinerary, setItinerary] = useState<TravelItinerary>(() => generateMockItinerary(exampleRequest));
   const [viewMode, setViewMode] = useState<ViewMode>("timeline");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [generationSource, setGenerationSource] = useState<"mock" | "ai">("mock");
+  const [generationNotice, setGenerationNotice] = useState("当前为演示数据。配置 Qwen3/vLLM 后会优先使用真实模型生成。");
 
   const usedBudget = useMemo(
     () => itinerary.budgetBreakdown.reduce((sum, item) => sum + item.amountCny, 0),
     [itinerary],
   );
 
-  function handleGenerate() {
+  async function handleGenerate() {
     setIsGenerating(true);
-    window.setTimeout(() => {
-      setItinerary(generateMockItinerary(request));
+    setGenerationNotice("正在请求模型生成结构化攻略。");
+
+    try {
+      const response = await fetch("/api/generate-itinerary", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ request }),
+      });
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.error || `生成接口返回 HTTP ${response.status}`);
+      }
+
+      const payload = await response.json();
+      setItinerary(payload.itinerary);
+      setGenerationSource(payload.source === "ai" ? "ai" : "mock");
+      setGenerationNotice(payload.warning ?? (payload.source === "ai" ? "已使用 Qwen3 生成攻略。" : "已使用演示数据。"));
       setViewMode("timeline");
+    } catch (error) {
+      setItinerary(generateMockItinerary(request));
+      setGenerationSource("mock");
+      setGenerationNotice(error instanceof Error ? `生成接口不可用，已回退到演示数据：${error.message}` : "生成接口不可用，已回退到演示数据。");
+    } finally {
       setIsGenerating(false);
-    }, 520);
+    }
   }
 
   return (
@@ -86,9 +111,14 @@ export function TravelPlannerApp() {
             </div>
 
             <div className="border border-stone-300 bg-[#fffdf8] p-4">
-              <div className="mb-3 flex items-center gap-2 font-medium text-stone-900">
-                <Sparkles className="size-4 text-amber-600" />
-                <span>已解析特征</span>
+              <div className="mb-3 flex items-center justify-between gap-2 font-medium text-stone-900">
+                <span className="flex items-center gap-2">
+                  <Sparkles className="size-4 text-amber-600" />
+                  已解析特征
+                </span>
+                <span className={`px-2 py-1 text-xs ${generationSource === "ai" ? "bg-emerald-800 text-white" : "bg-stone-200 text-stone-700"}`}>
+                  {generationSource === "ai" ? "Qwen3" : "Mock"}
+                </span>
               </div>
               <div className="grid grid-cols-2 gap-2 text-sm">
                 <InfoChip label="时间" value={itinerary.extracted.timing} />
@@ -96,6 +126,7 @@ export function TravelPlannerApp() {
                 <InfoChip label="区域" value={itinerary.extracted.destination} />
                 <InfoChip label="预算" value={`¥${itinerary.extracted.budgetCny}`} />
               </div>
+              <p className="mt-3 border-l-2 border-amber-600 pl-3 text-sm leading-6 text-stone-600">{generationNotice}</p>
             </div>
 
             <div className="border border-stone-300 bg-white p-4">

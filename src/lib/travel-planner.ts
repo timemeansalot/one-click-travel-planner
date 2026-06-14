@@ -43,6 +43,7 @@ export type TravelItinerary = {
   routeStops: RouteStop[];
   budgetBreakdown: BudgetItem[];
   nextPhaseHints: string[];
+  warnings?: string[];
 };
 
 const DEFAULT_REQUEST = "下周末去成都双流一日游，预算2000，两个人";

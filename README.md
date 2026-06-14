@@ -1,14 +1,14 @@
 # 一键旅游攻略 App
 
-一个本地运行的 Web MVP：用户只输入一句自然语言旅行需求，应用解析目的地、天数、预算、人数等特征，并用模拟 AI 数据生成可执行的旅游攻略。
+一个本地运行的 Web MVP：用户只输入一句自然语言旅行需求，应用解析目的地、天数、预算、人数等特征，并调用 OpenAI 兼容接口生成可执行的旅游攻略。未配置模型或模型不可用时，应用会自动回退到演示数据。
 
 ## Project Purpose
 
 - 首屏只有一个主要输入区，用于输入旅行需求。
 - 默认展示行动导向时间线，帮助用户按时间点旅行和打卡。
 - 同一份结构化攻略数据支持手动切换为路线视图和图文攻略视图。
-- 第一阶段使用 mock 生成器，不需要 API Key。
-- 第二阶段计划接入 OpenAI 兼容接口，例如 DeepSeek、通义、智谱或 OpenAI。
+- 支持 OpenAI 兼容接口，例如本地通过 SSH tunnel 访问远程 vLLM/Qwen3。
+- 保留 mock 生成器作为无模型配置时的演示和兜底。
 
 ## Tech Stack
 
@@ -28,6 +28,34 @@ npm run dev
 
 打开 [http://localhost:3000](http://localhost:3000)。
 
+## Qwen3 / vLLM Setup
+
+如果使用 `shanxiTitan57` 上的 vLLM 服务，先在本机启动 SSH tunnel：
+
+```bash
+ssh -N -L 18000:127.0.0.1:8000 shanxiTitan57
+```
+
+复制环境变量示例：
+
+```bash
+cp .env.example .env.local
+```
+
+`.env.local` 默认内容：
+
+```bash
+OPENAI_API_KEY=dummy
+OPENAI_BASE_URL=http://127.0.0.1:18000/v1
+OPENAI_MODEL=qwen3-coder-30b-a3b
+```
+
+可以用下面命令确认 tunnel 和模型可用：
+
+```bash
+curl http://127.0.0.1:18000/v1/models
+```
+
 ## Test and Build
 
 ```bash
@@ -39,16 +67,17 @@ npm run build
 ## Current Implementation Status
 
 - 已创建 Next.js Web MVP。
-- 已实现自然语言需求的基础 mock 解析。
-- 已实现结构化 mock 攻略生成。
+- 已实现 OpenAI 兼容接口调用，当前可接 `shanxiTitan57` 上的 Qwen3/vLLM。
+- 已实现 Zod 结构化校验，校验模型输出字段和预算总额。
+- 已实现模型失败时回退到 mock 攻略。
 - 已实现时间线、路线、图文三种展示视图。
 - 已添加产品 prompt：[docs/product-prompt.md](docs/product-prompt.md)。
 
 ## Known Gaps and Next Steps
 
-- 当前攻略内容为模拟数据，不包含实时营业时间、价格、距离或交通状态。
-- 下一步接入 `/api/generate-itinerary`，读取 `OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`。
-- 接入真实模型后，需要增加 JSON schema 校验和错误兜底。
+- 当前真实模型生成仍不包含实时营业时间、价格、距离或交通状态。
+- Qwen3 输出质量依赖提示词和模型状态，复杂需求可能需要重试或进一步调 prompt。
+- 后续可以增加编辑行程、保存历史、地图 API、真实地点检索和导出长图。
 - 移动端可以继续优化为更适合旅途中单手查看的布局。
 
 ## Project Prompt
