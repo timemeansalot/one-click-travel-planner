@@ -135,12 +135,13 @@ function normalizeModelItinerary(value: unknown, rawRequest: string): unknown {
   const parsedRequest = parseTravelRequest(rawRequest);
   const extracted = isRecord(value.extracted) ? value.extracted : {};
   const destination = stringValue(extracted.destination) || parsedRequest.destination;
-  const durationDays = numberValue(extracted.durationDays ?? extracted.days) ?? parsedRequest.durationDays;
-  const budgetCny = numberValue(extracted.budgetCny ?? extracted.budget) ?? parsedRequest.budgetCny;
-  const partySize = numberValue(extracted.partySize ?? extracted.people) ?? parsedRequest.partySize;
+  const durationDays = numberFromValue(extracted.durationDays ?? extracted.days ?? extracted.duration) ?? parsedRequest.durationDays;
+  const budgetCny = numberFromValue(extracted.budgetCny ?? extracted.budget) ?? parsedRequest.budgetCny;
+  const partySize = numberFromValue(extracted.partySize ?? extracted.people ?? extracted.travelers) ?? parsedRequest.partySize;
   const timing = stringValue(extracted.timing ?? extracted.travelTime) || parsedRequest.timing;
   const interests = arrayOfStrings(extracted.interests ?? extracted.preferences) ?? parsedRequest.interests;
   const summary = isRecord(value.summary) ? value.summary : {};
+  const routeStops = normalizeRouteStops(value.routeStops);
 
   return {
     ...value,
@@ -167,43 +168,84 @@ function normalizeModelItinerary(value: unknown, rawRequest: string): unknown {
             return item;
           }
 
+          const action = stringValue(item.action ?? item.activity) || "按计划游览当前地点，注意控制节奏和体力。";
+          const location = stringValue(item.location) || inferLocationFromText(action, routeStops, destination);
+
           return {
             time: item.time,
-            title: item.title ?? item.location,
-            location: item.location,
-            transport: item.transport,
-            budgetCny: item.budgetCny ?? item.budget,
-            action: item.action,
-            checkInTip: item.checkInTip ?? item.tips,
+            title: item.title ?? item.location ?? item.activity,
+            location,
+            transport: item.transport ?? "待定",
+            budgetCny: numberFromValue(item.budgetCny ?? item.budget) ?? 0,
+            action,
+            checkInTip: item.checkInTip ?? item.tips ?? "到达后拍摄地点门头、路线节点和同行合照，出行前核对营业时间。",
           };
         })
       : value.timeline,
-    routeStops: Array.isArray(value.routeStops)
-      ? value.routeStops.map((stop) => {
-          if (!isRecord(stop)) {
-            return stop;
-          }
-
-          return {
-            name: stop.name,
-            area: stop.area ?? stop.type ?? "路线节点",
-            reason: stop.reason ?? stop.description ?? "模型未提供说明，建议出行前核对具体信息。",
-          };
-        })
-      : value.routeStops,
-    budgetBreakdown: Array.isArray(value.budgetBreakdown)
-      ? value.budgetBreakdown.map((item) => {
-          if (!isRecord(item)) {
-            return item;
-          }
-
-          return {
-            label: item.label ?? item.item,
-            amountCny: item.amountCny ?? item.amount,
-          };
-        })
-      : value.budgetBreakdown,
+    routeStops,
+    budgetBreakdown: normalizeBudgetBreakdown(value.budgetBreakdown),
   };
+}
+
+function normalizeRouteStops(value: unknown): unknown {
+  return Array.isArray(value)
+    ? value.map((stop) => {
+        if (!isRecord(stop)) {
+          return stop;
+        }
+
+        return {
+          name: stop.name,
+          area: stop.area ?? stop.type ?? "路线节点",
+          reason: stop.reason ?? stop.description ?? "模型未提供说明，建议出行前核对具体信息。",
+        };
+      })
+    : value;
+}
+
+function normalizeBudgetBreakdown(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (!isRecord(item)) {
+        return item;
+      }
+
+      return {
+        label: item.label ?? item.item,
+        amountCny: numberFromValue(item.amountCny ?? item.amount),
+      };
+    });
+  }
+
+  if (!isRecord(value)) {
+    return value;
+  }
+
+  const labelMap: Record<string, string> = {
+    transportation: "交通",
+    entranceFees: "门票",
+    food: "餐饮",
+    accommodation: "住宿",
+    miscellaneous: "机动",
+  };
+
+  return Object.entries(labelMap)
+    .map(([key, label]) => ({
+      label,
+      amountCny: numberFromValue(value[key]) ?? 0,
+    }))
+    .filter((item) => item.amountCny >= 0);
+}
+
+function inferLocationFromText(text: string, routeStops: unknown, fallback: string): string {
+  if (Array.isArray(routeStops)) {
+    const matched = routeStops.find((stop) => isRecord(stop) && typeof stop.name === "string" && text.includes(stop.name));
+    if (isRecord(matched) && typeof matched.name === "string") {
+      return matched.name;
+    }
+  }
+
+  return fallback;
 }
 
 function buildSystemPrompt(): string {
@@ -241,6 +283,19 @@ function stringValue(value: unknown): string | undefined {
 
 function numberValue(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function numberFromValue(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const match = value.match(/\d+/);
+  return match ? Number(match[0]) : undefined;
 }
 
 function arrayOfStrings(value: unknown): string[] | undefined {

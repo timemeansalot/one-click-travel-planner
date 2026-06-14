@@ -12,6 +12,7 @@ import {
   Loader2,
   Map,
   MapPinned,
+  Navigation,
   Plus,
   Route,
   Save,
@@ -22,7 +23,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import {
   addTimelineItem,
   createSavedItinerary,
@@ -34,23 +35,46 @@ import {
   updateTimelineItem,
   upsertSavedItinerary,
 } from "@/lib/itinerary-workspace";
+import { createRouteMapModel, type RouteMapPoint } from "@/lib/route-map";
 import { generateMockItinerary, type TimelineItem, type TravelItinerary } from "@/lib/travel-planner";
 
 type ViewMode = "timeline" | "route" | "guide";
 
 const exampleRequest = "下周末去成都双流一日游，预算2000，两个人";
+const historyChangeEvent = "one-click-travel-planner:history-change";
 
-function readInitialHistory(): SavedItinerary[] {
+function subscribeToHistory(onStoreChange: () => void) {
+  window.addEventListener("storage", onStoreChange);
+  window.addEventListener(historyChangeEvent, onStoreChange);
+
+  return () => {
+    window.removeEventListener("storage", onStoreChange);
+    window.removeEventListener(historyChangeEvent, onStoreChange);
+  };
+}
+
+function getHistorySnapshot() {
   if (typeof window === "undefined") {
-    return [];
+    return "[]";
   }
 
-  try {
-    const stored = window.localStorage.getItem(HISTORY_STORAGE_KEY);
-    return stored ? JSON.parse(stored) : [];
-  } catch {
-    return [];
-  }
+  return window.localStorage.getItem(HISTORY_STORAGE_KEY) ?? "[]";
+}
+
+function getServerHistorySnapshot() {
+  return "[]";
+}
+
+function useSavedItineraryHistory(): SavedItinerary[] {
+  const historySnapshot = useSyncExternalStore(subscribeToHistory, getHistorySnapshot, getServerHistorySnapshot);
+
+  return useMemo(() => {
+    try {
+      return JSON.parse(historySnapshot);
+    } catch {
+      return [];
+    }
+  }, [historySnapshot]);
 }
 
 export function TravelPlannerApp() {
@@ -60,7 +84,7 @@ export function TravelPlannerApp() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [generationSource, setGenerationSource] = useState<"mock" | "ai">("mock");
   const [generationNotice, setGenerationNotice] = useState("当前为演示数据。配置 Qwen3/vLLM 后会优先使用真实模型生成。");
-  const [history, setHistory] = useState<SavedItinerary[]>(readInitialHistory);
+  const history = useSavedItineraryHistory();
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [timelineDraft, setTimelineDraft] = useState<TimelineItem | null>(null);
 
@@ -102,8 +126,8 @@ export function TravelPlannerApp() {
   }
 
   function persistHistory(nextHistory: SavedItinerary[]) {
-    setHistory(nextHistory);
     window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(nextHistory));
+    window.dispatchEvent(new Event(historyChangeEvent));
   }
 
   function handleSaveCurrent() {
@@ -582,35 +606,119 @@ function LabeledTextarea({ label, value, onChange }: { label: string; value: str
 }
 
 function RouteView({ itinerary }: { itinerary: TravelItinerary }) {
+  const routeMap = useMemo(() => createRouteMapModel(itinerary), [itinerary]);
+  const [selectedOrder, setSelectedOrder] = useState(1);
+  const selectedPoint = routeMap.points.find((point) => point.order === selectedOrder) ?? routeMap.points[0];
+
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-      <div className="relative min-h-[420px] overflow-hidden border border-stone-300 bg-[#dfe8df] p-6">
-        <div className="absolute inset-0 opacity-50 [background-image:linear-gradient(#ffffff_1px,transparent_1px),linear-gradient(90deg,#ffffff_1px,transparent_1px)] [background-size:38px_38px]" />
-        <svg className="absolute inset-0 h-full w-full" viewBox="0 0 760 430" role="img" aria-label="路线示意图">
-          <path d="M80 330 C170 250 210 250 280 190 S435 105 530 160 S625 270 680 100" fill="none" stroke="#0f766e" strokeWidth="8" strokeLinecap="round" strokeDasharray="16 14" />
+    <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
+      <div className="relative min-h-[500px] overflow-hidden border border-stone-300 bg-[#dfe8df]">
+        <div className="absolute inset-0 opacity-50 [background-image:linear-gradient(#ffffff_1px,transparent_1px),linear-gradient(90deg,#ffffff_1px,transparent_1px)] [background-size:36px_36px]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.8),transparent_22%),radial-gradient(circle_at_78%_68%,rgba(15,118,110,0.12),transparent_24%)]" />
+        <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="路线示意图">
+          <path d={routeMap.path} fill="none" stroke="#0f766e" strokeWidth="1.8" strokeLinecap="round" strokeDasharray="4 3" />
         </svg>
-        <div className="relative grid h-full content-between gap-5">
-          {itinerary.routeStops.map((stop, index) => (
-            <div key={stop.name} className="max-w-sm border border-stone-300 bg-white/95 p-3 shadow-sm" style={{ marginLeft: `${Math.min(index * 12, 42)}%` }}>
-              <div className="mb-1 flex items-center gap-2">
-                <span className="flex size-7 items-center justify-center bg-emerald-800 font-mono text-sm text-white">{index + 1}</span>
-                <h3 className="font-semibold">{stop.name}</h3>
-              </div>
-              <p className="text-sm text-stone-600">{stop.reason}</p>
-            </div>
-          ))}
+        <div className="absolute left-4 top-4 z-10 border border-stone-300 bg-white/95 px-3 py-2 shadow-sm">
+          <div className="flex items-center gap-2 text-sm font-medium text-stone-900">
+            <Map className="size-4 text-emerald-800" />
+            路线地图
+          </div>
+          <p className="mt-1 text-xs text-stone-500">占位地图，后续可替换高德/DeepSeek POI 坐标</p>
         </div>
+        {routeMap.points.map((point) => (
+          <RouteMapMarker key={point.order} point={point} active={point.order === selectedPoint?.order} onSelect={() => setSelectedOrder(point.order)} />
+        ))}
+        {selectedPoint && (
+          <div className="absolute bottom-4 left-4 right-4 z-10 border border-stone-300 bg-white/95 p-4 shadow-sm sm:left-auto sm:w-80">
+            <div className="mb-2 flex items-center gap-2">
+              <span className="flex size-8 items-center justify-center bg-emerald-800 font-mono text-sm text-white">{selectedPoint.order}</span>
+              <div>
+                <h3 className="font-semibold text-stone-950">{selectedPoint.name}</h3>
+                <p className="text-xs font-medium text-emerald-800">{selectedPoint.area}</p>
+              </div>
+            </div>
+            <p className="text-sm leading-6 text-stone-700">{selectedPoint.reason}</p>
+          </div>
+        )}
       </div>
       <div className="space-y-3">
-        {itinerary.routeStops.map((stop) => (
-          <article key={stop.name} className="border border-stone-300 bg-white p-4">
-            <p className="text-xs font-medium text-emerald-800">{stop.area}</p>
-            <h3 className="mt-1 font-semibold">{stop.name}</h3>
-            <p className="mt-2 text-sm leading-6 text-stone-700">{stop.reason}</p>
-          </article>
-        ))}
+        <div className="border border-stone-300 bg-white p-4">
+          <div className="mb-3 flex items-center gap-2 font-medium">
+            <Navigation className="size-4 text-sky-700" />
+            路线站点
+          </div>
+          <div className="space-y-2">
+            {routeMap.points.map((point) => (
+              <button
+                key={point.order}
+                type="button"
+                onClick={() => setSelectedOrder(point.order)}
+                className={`w-full border p-3 text-left transition ${
+                  point.order === selectedPoint?.order ? "border-emerald-800 bg-emerald-50" : "border-stone-200 bg-[#fffdf8] hover:bg-stone-100"
+                }`}
+              >
+                <div className="mb-1 flex items-center gap-2">
+                  <span className="flex size-6 items-center justify-center bg-stone-950 font-mono text-xs text-white">{point.order}</span>
+                  <span className="font-semibold text-stone-950">{point.name}</span>
+                </div>
+                <p className="line-clamp-2 text-sm leading-6 text-stone-600">{point.reason}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+        {selectedPoint && (
+          <div className="border border-stone-300 bg-white p-4">
+            <div className="mb-3 flex items-center gap-2 font-medium">
+              <Clock3 className="size-4 text-amber-700" />
+              对应时间点
+            </div>
+            {selectedPoint.timelineItems.length === 0 ? (
+              <p className="text-sm leading-6 text-stone-500">当前站点没有匹配的时间线节点。</p>
+            ) : (
+              <div className="space-y-2">
+                {selectedPoint.timelineItems.map((item) => (
+                  <div key={`${item.time}-${item.title}`} className="border border-stone-200 bg-[#fffdf8] p-3">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <span className="font-mono text-sm font-semibold text-emerald-800">{item.time}</span>
+                      <span className="font-mono text-xs text-stone-500">¥{item.budgetCny}</span>
+                    </div>
+                    <h4 className="text-sm font-semibold text-stone-950">{item.title}</h4>
+                    <p className="mt-1 text-xs leading-5 text-stone-600">{item.transport}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+function RouteMapMarker({ point, active, onSelect }: { point: RouteMapPoint; active: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="absolute z-10 -translate-x-1/2 -translate-y-1/2 text-left"
+      style={{ left: `${point.x}%`, top: `${point.y}%` }}
+      aria-label={`查看 ${point.name}`}
+    >
+      <span
+        className={`flex size-10 items-center justify-center border-2 font-mono text-sm font-semibold shadow-sm transition ${
+          active ? "border-stone-950 bg-emerald-800 text-white" : "border-white bg-stone-950 text-white hover:bg-emerald-800"
+        }`}
+      >
+        {point.order}
+      </span>
+      <span
+        className={`mt-2 block max-w-36 border px-2 py-1 text-xs font-medium shadow-sm transition ${
+          active ? "border-emerald-800 bg-white text-stone-950" : "border-stone-300 bg-white/90 text-stone-700"
+        }`}
+      >
+        {point.name}
+      </span>
+    </button>
   );
 }
 

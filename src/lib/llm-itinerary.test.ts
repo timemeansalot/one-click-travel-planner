@@ -125,6 +125,71 @@ describe("parseModelItineraryResponse", () => {
       amountCny: 600,
     });
   });
+
+  it("normalizes loose Qwen output with activity-only timeline and object budget", () => {
+    const looseQwenStyle = {
+      summary: "成都双流一日游规划，适合周末休闲放松，包含主要景点游览和美食体验",
+      extracted: {
+        destination: "成都双流区",
+        duration: "1天",
+        travelers: 2,
+        budget: 2000,
+        season: "秋季",
+      },
+      timeline: [
+        {
+          time: "08:30-09:30",
+          activity: "早餐及出发前往双流博物馆",
+        },
+        {
+          time: "09:30-11:30",
+          activity: "参观双流博物馆，了解当地历史文化",
+        },
+      ],
+      routeStops: [
+        {
+          name: "双流博物馆",
+          description: "了解双流及成都历史文化",
+          entranceFee: 0,
+          estimatedTime: "2小时",
+        },
+      ],
+      budgetBreakdown: {
+        transportation: 200,
+        entranceFees: 118,
+        food: 600,
+        accommodation: 0,
+        miscellaneous: 100,
+        total: 1018,
+      },
+      warnings: ["大熊猫基地需提前预约门票，建议提前规划"],
+      nextPhaseHints: ["建议提前预订景区门票避免排队等候"],
+    };
+
+    const itinerary = parseModelItineraryResponse(JSON.stringify(looseQwenStyle), "下周末去成都双流一日游，预算2000，两个人");
+
+    expect(itinerary.summary).toMatchObject({
+      destination: "成都双流区",
+      durationDays: 1,
+      partySize: 2,
+      totalBudgetCny: 2000,
+    });
+    expect(itinerary.timeline[0]).toMatchObject({
+      title: "早餐及出发前往双流博物馆",
+      location: "双流博物馆",
+      transport: "待定",
+      budgetCny: 0,
+      action: "早餐及出发前往双流博物馆",
+      checkInTip: "到达后拍摄地点门头、路线节点和同行合照，出行前核对营业时间。",
+    });
+    expect(itinerary.budgetBreakdown).toEqual([
+      { label: "交通", amountCny: 200 },
+      { label: "门票", amountCny: 118 },
+      { label: "餐饮", amountCny: 600 },
+      { label: "住宿", amountCny: 0 },
+      { label: "机动", amountCny: 100 },
+    ]);
+  });
 });
 
 describe("generateItineraryWithModel", () => {
