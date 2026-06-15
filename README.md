@@ -50,6 +50,7 @@ cp .env.example .env.local
 OPENAI_API_KEY=dummy
 OPENAI_BASE_URL=http://127.0.0.1:18000/v1
 OPENAI_MODEL=qwen3-coder-30b-a3b
+AMAP_WEB_SERVICE_KEY=
 ```
 
 可以用下面命令确认 tunnel 和模型可用：
@@ -57,6 +58,12 @@ OPENAI_MODEL=qwen3-coder-30b-a3b
 ```bash
 curl http://127.0.0.1:18000/v1/models
 ```
+
+## AMap Setup
+
+路线地图支持高德 Web 服务 API。配置 `AMAP_WEB_SERVICE_KEY` 后，路线页会在服务端搜索真实 POI 坐标，并计算相邻站点的路线距离和预计耗时。
+
+未配置时，应用仍会使用占位路线，并在 UI 里提示地图服务未配置。
 
 ## Test and Build
 
@@ -77,12 +84,14 @@ npm run build
 - 已实现浏览器本地历史记录保存、恢复和删除。
 - 已实现一键复制 Markdown 格式攻略。
 - 已实现第五版 B 的占位地图：路线点位、路线连线、地点卡片和对应时间点联动。
+- 已接入高德 Web 服务 API 的服务端路线增强：POI 搜索、经纬度投影、相邻站点距离和耗时。
 - 已添加产品 prompt：[docs/product-prompt.md](docs/product-prompt.md)。
 
 ## Known Gaps and Next Steps
 
 - 当前真实模型生成仍不包含实时营业时间、价格、距离或交通状态。
-- 路线地图当前使用稳定占位坐标，不是真实经纬度；后续可接入高德/百度/腾讯地图做 POI 检索和路线规划。
+- 高德路线增强需要配置 `AMAP_WEB_SERVICE_KEY`；未配置时仍使用占位路线。
+- 当前未加载高德前端 JS 地图库，地图画布仍由应用 SVG 渲染真实坐标投影与路线摘要。
 - Qwen3 输出质量依赖提示词和模型状态，复杂需求可能需要重试或进一步调 prompt。
 - 历史记录目前只保存在当前浏览器，不支持多设备同步。
 - 后续可以增加地图 API、真实地点检索、导出长图和账号同步。

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRouteMapModel } from "./route-map";
+import { createRouteMapModel, getRenderableRouteMap } from "./route-map";
 import { generateMockItinerary } from "./travel-planner";
 
 describe("route map model", () => {
@@ -42,5 +42,18 @@ describe("route map model", () => {
       "双流机场商圈",
     ]);
     expect(model.points[0].timelineItems).toHaveLength(2);
+  });
+
+  it("does not render the placeholder map while route enrichment is loading", () => {
+    const fallback = createRouteMapModel(generateMockItinerary("下周末去成都双流一日游，预算2000，两个人"));
+    const enhanced = {
+      ...fallback,
+      source: "amap" as const,
+      providerNotice: "已完成高德路线增强。",
+    };
+
+    expect(getRenderableRouteMap("loading", enhanced, fallback)).toBeNull();
+    expect(getRenderableRouteMap("ready", enhanced, fallback)).toBe(enhanced);
+    expect(getRenderableRouteMap("error", null, fallback)).toBe(fallback);
   });
 });

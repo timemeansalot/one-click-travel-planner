@@ -23,7 +23,7 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   addTimelineItem,
   createSavedItinerary,
@@ -35,7 +35,7 @@ import {
   updateTimelineItem,
   upsertSavedItinerary,
 } from "@/lib/itinerary-workspace";
-import { createRouteMapModel, type RouteMapPoint } from "@/lib/route-map";
+import { createRouteMapModel, getRenderableRouteMap, type RouteMapModel, type RouteMapPoint, type RouteMapStatus } from "@/lib/route-map";
 import { generateMockItinerary, type TimelineItem, type TravelItinerary } from "@/lib/travel-planner";
 
 type ViewMode = "timeline" | "route" | "guide";
@@ -606,29 +606,86 @@ function LabeledTextarea({ label, value, onChange }: { label: string; value: str
 }
 
 function RouteView({ itinerary }: { itinerary: TravelItinerary }) {
-  const routeMap = useMemo(() => createRouteMapModel(itinerary), [itinerary]);
+  const fallbackRouteMap = useMemo(() => createRouteMapModel(itinerary), [itinerary]);
+  const [enhancedRouteMap, setEnhancedRouteMap] = useState<RouteMapModel | null>(null);
+  const [routeMapStatus, setRouteMapStatus] = useState<RouteMapStatus>("loading");
+  const [routeMapNotice, setRouteMapNotice] = useState("正在请求地图服务。");
   const [selectedOrder, setSelectedOrder] = useState(1);
-  const selectedPoint = routeMap.points.find((point) => point.order === selectedOrder) ?? routeMap.points[0];
+  const visibleRouteMap = getRenderableRouteMap(routeMapStatus, enhancedRouteMap, fallbackRouteMap);
+  const detailRouteMap = visibleRouteMap ?? fallbackRouteMap;
+  const selectedPoint = detailRouteMap.points.find((point) => point.order === selectedOrder) ?? detailRouteMap.points[0];
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function enrichRoute() {
+      await Promise.resolve();
+      if (cancelled) {
+        return;
+      }
+
+      setRouteMapStatus("loading");
+      setRouteMapNotice("正在搜索真实 POI 并计算路线。");
+      setEnhancedRouteMap(null);
+
+      try {
+        const response = await fetch("/api/enrich-route", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ itinerary }),
+        });
+
+        if (!response.ok) {
+          const payload = await response.json().catch(() => null);
+          throw new Error(payload?.error || `地图接口返回 HTTP ${response.status}`);
+        }
+
+        const payload = await response.json();
+        if (!cancelled) {
+          setEnhancedRouteMap(payload.routeMap);
+          setRouteMapStatus("ready");
+          setRouteMapNotice(payload.routeMap.providerNotice);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setRouteMapStatus("error");
+          setRouteMapNotice(error instanceof Error ? `地图增强失败：${error.message}` : "地图增强失败，已使用占位路线。");
+        }
+      }
+    }
+
+    enrichRoute();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [itinerary]);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
       <div className="relative min-h-[500px] overflow-hidden border border-stone-300 bg-[#dfe8df]">
         <div className="absolute inset-0 opacity-50 [background-image:linear-gradient(#ffffff_1px,transparent_1px),linear-gradient(90deg,#ffffff_1px,transparent_1px)] [background-size:36px_36px]" />
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_25%,rgba(255,255,255,0.8),transparent_22%),radial-gradient(circle_at_78%_68%,rgba(15,118,110,0.12),transparent_24%)]" />
-        <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="路线示意图">
-          <path d={routeMap.path} fill="none" stroke="#0f766e" strokeWidth="1.8" strokeLinecap="round" strokeDasharray="4 3" />
-        </svg>
+        {visibleRouteMap ? (
+          <svg className="absolute inset-0 h-full w-full" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="路线示意图">
+            <path d={visibleRouteMap.path} fill="none" stroke="#0f766e" strokeWidth="1.8" strokeLinecap="round" strokeDasharray="4 3" />
+          </svg>
+        ) : (
+          <RouteMapLoadingState />
+        )}
         <div className="absolute left-4 top-4 z-10 border border-stone-300 bg-white/95 px-3 py-2 shadow-sm">
           <div className="flex items-center gap-2 text-sm font-medium text-stone-900">
             <Map className="size-4 text-emerald-800" />
-            路线地图
+            {visibleRouteMap?.source === "amap" ? "高德路线地图" : "路线地图"}
           </div>
-          <p className="mt-1 text-xs text-stone-500">占位地图，后续可替换高德/DeepSeek POI 坐标</p>
+          <p className="mt-1 text-xs text-stone-500">{routeMapStatus === "loading" ? "正在计算真实路线..." : routeMapNotice}</p>
         </div>
-        {routeMap.points.map((point) => (
+        {visibleRouteMap?.points.map((point) => (
           <RouteMapMarker key={point.order} point={point} active={point.order === selectedPoint?.order} onSelect={() => setSelectedOrder(point.order)} />
         ))}
-        {selectedPoint && (
+        {visibleRouteMap && selectedPoint && (
           <div className="absolute bottom-4 left-4 right-4 z-10 border border-stone-300 bg-white/95 p-4 shadow-sm sm:left-auto sm:w-80">
             <div className="mb-2 flex items-center gap-2">
               <span className="flex size-8 items-center justify-center bg-emerald-800 font-mono text-sm text-white">{selectedPoint.order}</span>
@@ -638,17 +695,34 @@ function RouteView({ itinerary }: { itinerary: TravelItinerary }) {
               </div>
             </div>
             <p className="text-sm leading-6 text-stone-700">{selectedPoint.reason}</p>
+            {selectedPoint.address && <p className="mt-2 text-xs leading-5 text-stone-500">{selectedPoint.address}</p>}
           </div>
         )}
       </div>
       <div className="space-y-3">
+        <div className="border border-stone-300 bg-white p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="font-medium text-stone-900">地图服务</div>
+            <span className={`px-2 py-1 text-xs ${visibleRouteMap?.source === "amap" ? "bg-emerald-800 text-white" : "bg-stone-200 text-stone-700"}`}>
+              {visibleRouteMap?.source === "amap" ? "高德" : routeMapStatus === "loading" ? "加载中" : "占位"}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-sm">
+            <InfoChip label="总距离" value={formatDistance(visibleRouteMap?.totalDistanceMeters ?? 0)} />
+            <InfoChip label="预计耗时" value={formatDuration(visibleRouteMap?.totalDurationSeconds ?? 0)} />
+          </div>
+          <p className={`mt-3 border-l-2 pl-3 text-sm leading-6 ${routeMapStatus === "error" ? "border-red-700 text-red-700" : "border-emerald-700 text-stone-600"}`}>
+            {routeMapStatus === "loading" ? "正在搜索真实 POI 与路线。" : routeMapNotice}
+          </p>
+        </div>
+
         <div className="border border-stone-300 bg-white p-4">
           <div className="mb-3 flex items-center gap-2 font-medium">
             <Navigation className="size-4 text-sky-700" />
             路线站点
           </div>
           <div className="space-y-2">
-            {routeMap.points.map((point) => (
+            {detailRouteMap.points.map((point) => (
               <button
                 key={point.order}
                 type="button"
@@ -662,10 +736,34 @@ function RouteView({ itinerary }: { itinerary: TravelItinerary }) {
                   <span className="font-semibold text-stone-950">{point.name}</span>
                 </div>
                 <p className="line-clamp-2 text-sm leading-6 text-stone-600">{point.reason}</p>
+                {point.poiName && <p className="mt-1 text-xs text-stone-500">POI：{point.poiName}</p>}
               </button>
             ))}
           </div>
         </div>
+        {visibleRouteMap && visibleRouteMap.segments.length > 0 && (
+          <div className="border border-stone-300 bg-white p-4">
+            <div className="mb-3 flex items-center gap-2 font-medium">
+              <Route className="size-4 text-emerald-800" />
+              路段距离
+            </div>
+            <div className="space-y-2">
+              {visibleRouteMap.segments.map((segment) => (
+                <div key={`${segment.fromOrder}-${segment.toOrder}`} className="border border-stone-200 bg-[#fffdf8] p-3 text-sm">
+                  <div className="mb-1 flex items-center justify-between gap-2 font-medium text-stone-950">
+                    <span>
+                      {segment.fromOrder} → {segment.toOrder}
+                    </span>
+                    <span>{formatDistance(segment.distanceMeters)}</span>
+                  </div>
+                  <p className="text-xs leading-5 text-stone-600">
+                    {formatDuration(segment.durationSeconds)} · {segment.instruction}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {selectedPoint && (
           <div className="border border-stone-300 bg-white p-4">
             <div className="mb-3 flex items-center gap-2 font-medium">
@@ -695,6 +793,33 @@ function RouteView({ itinerary }: { itinerary: TravelItinerary }) {
   );
 }
 
+function formatDistance(distanceMeters: number) {
+  if (!distanceMeters) {
+    return "待计算";
+  }
+
+  if (distanceMeters < 1000) {
+    return `${Math.round(distanceMeters)} m`;
+  }
+
+  return `${(distanceMeters / 1000).toFixed(1)} km`;
+}
+
+function formatDuration(durationSeconds: number) {
+  if (!durationSeconds) {
+    return "待计算";
+  }
+
+  const minutes = Math.round(durationSeconds / 60);
+  if (minutes < 60) {
+    return `${minutes} 分钟`;
+  }
+
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes ? `${hours} 小时 ${remainingMinutes} 分钟` : `${hours} 小时`;
+}
+
 function RouteMapMarker({ point, active, onSelect }: { point: RouteMapPoint; active: boolean; onSelect: () => void }) {
   return (
     <button
@@ -719,6 +844,23 @@ function RouteMapMarker({ point, active, onSelect }: { point: RouteMapPoint; act
         {point.name}
       </span>
     </button>
+  );
+}
+
+function RouteMapLoadingState() {
+  return (
+    <div className="absolute inset-0 z-10 flex items-center justify-center p-6">
+      <div className="w-full max-w-md border border-stone-300 bg-white/95 p-5 shadow-sm">
+        <div className="mb-3 flex items-center gap-2 font-medium text-stone-950">
+          <Loader2 className="size-4 animate-spin text-emerald-800" />
+          正在加载真实路线
+        </div>
+        <div className="h-2 overflow-hidden bg-stone-200" role="progressbar" aria-label="路线数据加载中">
+          <div className="h-full w-1/2 animate-[route-loading_1.2s_ease-in-out_infinite] bg-emerald-800" />
+        </div>
+        <p className="mt-3 text-sm leading-6 text-stone-600">正在搜索 POI、获取经纬度并计算相邻站点距离。</p>
+      </div>
+    </div>
   );
 }
 

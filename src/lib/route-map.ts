@@ -9,13 +9,39 @@ export type RouteMapPoint = {
   reason: string;
   x: number;
   y: number;
+  coordinate?: {
+    lng: number;
+    lat: number;
+  };
+  poiName?: string;
+  address?: string;
   timelineItems: RouteMapTimelineItem[];
 };
 
+export type RouteMapSegment = {
+  fromOrder: number;
+  toOrder: number;
+  mode: "driving" | "walking";
+  distanceMeters: number;
+  durationSeconds: number;
+  instruction: string;
+  polyline: Array<{
+    lng: number;
+    lat: number;
+  }>;
+};
+
 export type RouteMapModel = {
+  source: "placeholder" | "amap";
+  providerNotice: string;
   points: RouteMapPoint[];
+  segments: RouteMapSegment[];
+  totalDistanceMeters: number;
+  totalDurationSeconds: number;
   path: string;
 };
+
+export type RouteMapStatus = "loading" | "ready" | "error";
 
 const POINT_POSITIONS = [
   { x: 12, y: 74 },
@@ -44,9 +70,22 @@ export function createRouteMapModel(itinerary: TravelItinerary): RouteMapModel {
   });
 
   return {
+    source: "placeholder",
+    providerNotice: "当前使用占位坐标。配置 AMAP_WEB_SERVICE_KEY 后可搜索真实 POI 并计算路线距离。",
     points,
+    segments: [],
+    totalDistanceMeters: 0,
+    totalDurationSeconds: 0,
     path: createSvgPath(points),
   };
+}
+
+export function getRenderableRouteMap(status: RouteMapStatus, enhancedRouteMap: RouteMapModel | null, fallbackRouteMap: RouteMapModel): RouteMapModel | null {
+  if (status === "loading") {
+    return null;
+  }
+
+  return enhancedRouteMap ?? fallbackRouteMap;
 }
 
 function createStopsFromTimeline(timeline: TimelineItem[]): RouteStop[] {
