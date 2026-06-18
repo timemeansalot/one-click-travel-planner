@@ -389,15 +389,15 @@ export function TravelPlannerApp() {
 
           <section className="space-y-4">
             <div className="flex flex-col justify-between gap-3 border-b border-stone-300 pb-4 sm:flex-row sm:items-end">
-              <div>
-                <p className="mb-1 flex items-center gap-2 text-sm font-medium text-emerald-800">
-                  <CalendarDays className="size-4" />
-                  {itinerary.summary.pace}
+              <div className="min-w-0">
+                <p className="mb-1 flex min-w-0 items-start gap-2 text-sm font-medium text-emerald-800">
+                  <CalendarDays className="mt-0.5 size-4 shrink-0" />
+                  <span className="min-w-0 break-words">{itinerary.summary.pace}</span>
                 </p>
-                <h2 className="text-2xl font-semibold text-stone-950">{itinerary.summary.title}</h2>
+                <h2 className="break-words text-2xl font-semibold text-stone-950">{itinerary.summary.title}</h2>
               </div>
-              <div className="flex flex-col gap-2 sm:items-end">
-                <div className="grid grid-cols-3 border border-stone-300 bg-white text-sm">
+              <div className="flex w-full max-w-full flex-col gap-2 sm:w-auto sm:min-w-64 sm:items-end">
+                <div className="grid w-full max-w-full grid-cols-3 overflow-hidden border border-stone-300 bg-white text-sm">
                   <ViewButton active={viewMode === "timeline"} icon={<Clock3 className="size-4" />} label="时间线" onClick={() => setViewMode("timeline")} />
                   <ViewButton active={viewMode === "route"} icon={<Route className="size-4" />} label="路线" onClick={() => setViewMode("route")} />
                   <ViewButton active={viewMode === "guide"} icon={<BookOpenText className="size-4" />} label="图文" onClick={() => setViewMode("guide")} />
@@ -458,12 +458,13 @@ function ViewButton({ active, icon, label, onClick }: { active: boolean; icon: R
     <button
       type="button"
       onClick={onClick}
-      className={`flex h-10 items-center justify-center gap-2 px-3 transition ${
+      title={label}
+      className={`flex h-10 min-w-0 items-center justify-center gap-1.5 px-2 text-xs transition sm:gap-2 sm:px-3 sm:text-sm ${
         active ? "bg-emerald-800 text-white" : "bg-white text-stone-700 hover:bg-stone-100"
       }`}
     >
-      {icon}
-      <span>{label}</span>
+      <span className="shrink-0">{icon}</span>
+      <span className="min-w-0 truncate">{label}</span>
     </button>
   );
 }
