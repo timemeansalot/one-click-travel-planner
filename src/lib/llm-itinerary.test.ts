@@ -231,4 +231,64 @@ describe("generateItineraryWithModel", () => {
       temperature: 0.3,
     });
   });
+
+  it("retries transient model errors before returning a parsed itinerary", async () => {
+    let calls = 0;
+    const attempts: number[] = [];
+    const fetchImpl = async () => {
+      calls += 1;
+
+      if (calls < 3) {
+        return new Response(JSON.stringify({ error: "temporary overload" }), { status: 503 });
+      }
+
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify(validModelJson),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const itinerary = await generateItineraryWithModel("明天去杭州西湖两日游，预算3000，三个人", {
+      apiKey: "dummy",
+      baseUrl: "http://127.0.0.1:18000/v1",
+      model: "qwen3-coder-30b-a3b",
+      fetchImpl,
+      maxAttempts: 3,
+      retryDelayMs: 0,
+      onAttempt: (attempt) => attempts.push(attempt),
+    });
+
+    expect(itinerary.summary.destination).toBe("杭州西湖");
+    expect(calls).toBe(3);
+    expect(attempts).toEqual([1, 2, 3]);
+  });
+
+  it("does not retry non-transient model request errors", async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ error: "bad request" }), { status: 400 });
+    };
+
+    await expect(
+      generateItineraryWithModel("明天去杭州西湖两日游，预算3000，三个人", {
+        apiKey: "dummy",
+        baseUrl: "http://127.0.0.1:18000/v1",
+        model: "qwen3-coder-30b-a3b",
+        fetchImpl,
+        maxAttempts: 3,
+        retryDelayMs: 0,
+      }),
+    ).rejects.toThrow("HTTP 400");
+
+    expect(calls).toBe(1);
+  });
 });

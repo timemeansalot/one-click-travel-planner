@@ -21,6 +21,7 @@ export async function POST(request: Request) {
   }
 
   const userRequest = body.request.trim();
+  let attempts = 0;
 
   try {
     if (!process.env.OPENAI_BASE_URL || !process.env.OPENAI_MODEL) {
@@ -31,6 +32,11 @@ export async function POST(request: Request) {
       apiKey: process.env.OPENAI_API_KEY || "dummy",
       baseUrl: process.env.OPENAI_BASE_URL,
       model: process.env.OPENAI_MODEL,
+      maxAttempts: 3,
+      retryDelayMs: 1_000,
+      onAttempt: (attempt) => {
+        attempts = attempt;
+      },
       fetchImpl: (url, init) =>
         fetch(url, {
           ...init,
@@ -41,6 +47,7 @@ export async function POST(request: Request) {
     return Response.json({
       itinerary,
       source: "ai",
+      attempts,
       warning: itinerary.warnings?.[0] ?? "AI 生成内容可能不包含实时营业时间，出行前请核对。",
     });
   } catch (error) {
@@ -48,6 +55,7 @@ export async function POST(request: Request) {
     return Response.json({
       itinerary: fallback,
       source: "mock",
+      attempts,
       warning: `真实模型不可用，已回退到演示数据：${formatGenerationError(error)}`,
     });
   }

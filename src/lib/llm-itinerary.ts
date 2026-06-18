@@ -8,7 +8,13 @@ type GenerateItineraryOptions = {
   baseUrl?: string;
   model?: string;
   fetchImpl?: FetchImpl;
+  maxAttempts?: number;
+  retryDelayMs?: number;
+  onAttempt?: (attempt: number) => void;
 };
+
+const DEFAULT_MAX_ATTEMPTS = 3;
+const DEFAULT_RETRY_DELAY_MS = 1_000;
 
 const timelineItemSchema = z.object({
   time: z.string().min(1),
@@ -81,6 +87,8 @@ export async function generateItineraryWithModel(
   const baseUrl = options.baseUrl?.replace(/\/$/, "");
   const model = options.model;
   const fetchImpl = options.fetchImpl ?? fetch;
+  const maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS));
+  const retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
 
   if (!baseUrl) {
     throw new Error("OPENAI_BASE_URL is required for AI itinerary generation.");
@@ -90,14 +98,44 @@ export async function generateItineraryWithModel(
     throw new Error("OPENAI_MODEL is required for AI itinerary generation.");
   }
 
-  const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    options.onAttempt?.(attempt);
+
+    try {
+      return await requestItineraryOnce(request, {
+        apiKey: options.apiKey,
+        baseUrl,
+        model,
+        fetchImpl,
+      });
+    } catch (error) {
+      lastError = error;
+
+      if (attempt >= maxAttempts || !isRetryableModelError(error)) {
+        throw error;
+      }
+
+      await wait(retryDelayMs * attempt);
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error("Model request failed.");
+}
+
+async function requestItineraryOnce(
+  request: string,
+  options: Required<Pick<GenerateItineraryOptions, "baseUrl" | "model" | "fetchImpl">> & Pick<GenerateItineraryOptions, "apiKey">,
+): Promise<TravelItinerary> {
+  const response = await options.fetchImpl(`${options.baseUrl}/chat/completions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${options.apiKey || "dummy"}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model,
+      model: options.model,
       temperature: 0.3,
       max_tokens: 4096,
       messages: [
@@ -114,7 +152,7 @@ export async function generateItineraryWithModel(
   });
 
   if (!response.ok) {
-    throw new Error(`Model request failed with HTTP ${response.status}.`);
+    throw new ModelRequestError(response.status);
   }
 
   const payload = await response.json();
@@ -125,6 +163,28 @@ export async function generateItineraryWithModel(
   }
 
   return parseModelItineraryResponse(content, request);
+}
+
+class ModelRequestError extends Error {
+  constructor(readonly status: number) {
+    super(`Model request failed with HTTP ${status}.`);
+  }
+}
+
+function isRetryableModelError(error: unknown): boolean {
+  if (error instanceof ModelRequestError) {
+    return error.status === 429 || error.status >= 500;
+  }
+
+  return true;
+}
+
+function wait(ms: number) {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeModelItinerary(value: unknown, rawRequest: string): unknown {

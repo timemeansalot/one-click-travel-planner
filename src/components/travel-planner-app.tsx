@@ -43,6 +43,13 @@ type ViewMode = "timeline" | "route" | "guide";
 const exampleRequest = "下周末去成都双流一日游，预算2000，两个人";
 const historyChangeEvent = "one-click-travel-planner:history-change";
 
+type GenerateItineraryResponse = {
+  itinerary: TravelItinerary;
+  source: "ai" | "mock";
+  warning?: string;
+  attempts?: number;
+};
+
 function subscribeToHistory(onStoreChange: () => void) {
   window.addEventListener("storage", onStoreChange);
   window.addEventListener(historyChangeEvent, onStoreChange);
@@ -95,7 +102,7 @@ export function TravelPlannerApp() {
 
   async function handleGenerate() {
     setIsGenerating(true);
-    setGenerationNotice("正在请求模型生成结构化攻略。");
+    setGenerationNotice("正在请求模型生成结构化攻略，失败时会自动重试最多 3 次。");
 
     try {
       const response = await fetch("/api/generate-itinerary", {
@@ -111,10 +118,21 @@ export function TravelPlannerApp() {
         throw new Error(payload?.error || `生成接口返回 HTTP ${response.status}`);
       }
 
-      const payload = await response.json();
+      const payload = (await response.json()) as GenerateItineraryResponse;
+      const attemptSummary =
+        typeof payload.attempts === "number" && payload.attempts > 1
+          ? payload.source === "ai"
+            ? `第 ${payload.attempts} 次尝试成功。`
+            : `已尝试 ${payload.attempts} 次后回退。`
+          : payload.source === "ai"
+            ? "模型一次请求成功。"
+            : "";
+
       setItinerary(payload.itinerary);
       setGenerationSource(payload.source === "ai" ? "ai" : "mock");
-      setGenerationNotice(payload.warning ?? (payload.source === "ai" ? "已使用 Qwen3 生成攻略。" : "已使用演示数据。"));
+      setGenerationNotice(
+        [attemptSummary, payload.warning ?? (payload.source === "ai" ? "已使用 Qwen3 生成攻略。" : "已使用演示数据。")].filter(Boolean).join(" "),
+      );
       setViewMode("timeline");
     } catch (error) {
       setItinerary(generateMockItinerary(request));
